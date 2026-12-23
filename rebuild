@@ -950,6 +950,11 @@ replace_kernel() {
     # 02. For /boot/dtb/${PLATFORM}/*
     [[ -d "${tag_bootfs}/dtb/${PLATFORM}" ]] || mkdir -p ${tag_bootfs}/dtb/${PLATFORM}
     tar --no-same-owner -mxzf "${kernel_dtb}" -C "${tag_bootfs}/dtb/${PLATFORM}" || error_msg "Failed to extract DTB files."
+    # Board-specific dtbs win over the kernel dtb set: rk3528-x88pro13 is not in the
+    # upstream set. Our copy carries the SDIO reset-gpios, 50MHz SDIO and SeekWave node.
+    if [[ -d "${different_bootfs}/dtb/${PLATFORM}" ]]; then
+        cp -f "${different_bootfs}/dtb/${PLATFORM}"/*.dtb "${tag_bootfs}/dtb/${PLATFORM}/" 2>/dev/null || true
+    fi
     [[ "${PLATFORM}" == "rockchip" ]] && ln -sfn dtb ${tag_bootfs}/dtb-${kernel_name}
     [[ "$(ls ${tag_bootfs}/dtb/${PLATFORM} -l 2>/dev/null | grep "^-" | wc -l)" -ge "2" ]] || error_msg "/boot/dtb/${PLATFORM} files is missing."
 
@@ -1360,6 +1365,33 @@ refactor_rootfs() {
     [[ "${PLATFORM}" == "rockchip" ]] && release_lines+=("TRUST_IMG='${RECORD_TRUST_IMG}'")
     [[ "${PLATFORM}" == "amlogic" ]] && release_lines+=("UBOOT_OVERLOAD='${UBOOT_OVERLOAD}'")
     printf '%s\n' "${release_lines[@]}" >>${ophub_release_file}
+
+    # Board-level rootfs customization: login policy, docker, nezha, SWT6621S DKMS.
+    if [[ -f "usr/local/sbin/x88pro13-customize.sh" ]]; then
+        process_msg "Customizing [ ${board} ] rootfs (login policy, docker, nezha, SWT6621S DKMS)."
+        cp -f "usr/local/sbin/x88pro13-customize.sh" "${tag_rootfs}/tmp/.x88-customize.sh"
+        chmod +x "${tag_rootfs}/tmp/.x88-customize.sh"
+        mount --bind /dev "${tag_rootfs}/dev" 2>/dev/null || true
+        mount --bind /dev/pts "${tag_rootfs}/dev/pts" 2>/dev/null || true
+        mount -t proc proc "${tag_rootfs}/proc" 2>/dev/null || true
+        mount -t sysfs sysfs "${tag_rootfs}/sys" 2>/dev/null || true
+        if ! chroot "${tag_rootfs}" /usr/bin/bash /tmp/.x88-customize.sh >"/tmp/x88pro13-customize.log" 2>&1; then
+            cat "/tmp/x88pro13-customize.log" || true
+            umount "${tag_rootfs}/sys" 2>/dev/null || true
+            umount "${tag_rootfs}/proc" 2>/dev/null || true
+            umount "${tag_rootfs}/dev/pts" 2>/dev/null || true
+            umount "${tag_rootfs}/dev" 2>/dev/null || true
+            error_msg "X88PRO13 rootfs customization failed (see log above)."
+        fi
+        umount "${tag_rootfs}/sys" 2>/dev/null || true
+        umount "${tag_rootfs}/proc" 2>/dev/null || true
+        umount "${tag_rootfs}/dev/pts" 2>/dev/null || true
+        umount "${tag_rootfs}/dev" 2>/dev/null || true
+        rm -f "${tag_rootfs}/tmp/.x88-customize.sh" "usr/local/sbin/x88pro13-customize.sh" \
+              "etc/systemd/system/x88pro13-customize.service" \
+              "etc/systemd/system/multi-user.target.wants/x88pro13-customize.service" \
+              "var/lib/x88pro13-customize.done" "root/x88pro13-customize.log"
+    fi
 
     sync && sleep 3
 }

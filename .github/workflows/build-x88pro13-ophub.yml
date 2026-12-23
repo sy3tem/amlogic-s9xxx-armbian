@@ -1,0 +1,53 @@
+name: Build X88PRO13 ophub image (resolute, 6.12)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 360
+    steps:
+      - name: Check out X88PRO13 ophub patches
+        uses: actions/checkout@v6
+
+      - name: Rebuild Armbian with ophub (x88pro13, resolute, 6.12.y)
+        uses: ./
+        with:
+          build_target: armbian
+          armbian_path: https://github.com/ophub/amlogic-s9xxx-armbian/releases/download/Armbian_resolute_arm64_server_2026.12/Armbian_26.11.0-trunk_resolute_arm64_6.18.66.img.gz
+          armbian_board: x88pro13
+          kernel_repo: ophub/kernel
+          kernel_usage: stable
+          armbian_kernel: 6.12.y
+          auto_kernel: true
+          armbian_fstype: ext4
+          builder_name: ophub
+
+      - name: Show build output
+        if: ${{ env.PACKAGED_STATUS == 'success' }}
+        run: ls -lh "${{ env.PACKAGED_OUTPUTPATH }}"
+
+      - name: Publish Armbian image to GitHub Release
+        if: ${{ env.PACKAGED_STATUS == 'success' && !cancelled() }}
+        uses: ophub/upload-to-releases@main
+        with:
+          tag: x88pro13-ophub-resolute-20261224
+          artifacts: ${{ env.PACKAGED_OUTPUTPATH }}/*
+          allow_updates: true
+          remove_artifacts: false
+          replaces_artifacts: true
+          make_latest: true
+          gh_token: ${{ secrets.GITHUB_TOKEN }}
+          body: |
+            ### X88PRO13 ophub image (Ubuntu 26.04 resolute, Linux 6.12.y rk35xx)
+
+            - Built with the ophub amlogic-s9xxx-armbian rebuild tool and ophub/kernel.
+            - Includes SWT6621S (LGX6521S) SDIO WiFi/BT driver via DKMS and firmware in /lib/firmware/seekwave.
+            - Includes the earlier X88PRO13 customizations: root login policy, Docker (docker.1ms.run mirror), Nezha Agent.
+            - Default username: `root`; root password follows the earlier X88PRO13 customization.
+            - Install command: `armbian-install`; update command: `armbian-update`.
+            - Hardware boot/WiFi testing is still required.
