@@ -105,27 +105,34 @@ fi
 # ---------- 4) SWT6621S (LGX6521S) SDIO WiFi/BT driver via DKMS ----------
 SWT_SRC=/usr/src/swt6621s-1.1.0
 KVER="$(ls /lib/modules | head -n 1)"
-if [ ! -f "$SWT_SRC/dkms.conf" ] || [ -z "$KVER" ]; then
-	echo "ERROR: SWT6621S source or kernel modules missing (source=$SWT_SRC, kver=$KVER)" >&2
+if [ -z "$KVER" ]; then
+	echo "ERROR: kernel modules missing" >&2
 	exit 1
 fi
 for fw in SWT6621S_IRAM_SDIO.bin SWT6621S_DRAM_SDIO.bin SWT6621S_NV_SDIO.bin SWT6621S_SEEKWAVE_R00001.bin; do
 	[ -s "/usr/lib/firmware/seekwave/$fw" ] || { echo "ERROR: missing SWT6621S firmware $fw" >&2; exit 1; }
 done
-echo "SWT6621S: building DKMS modules for kernel $KVER"
-dkms add -m swt6621s -v 1.1.0 || true
-if ! dkms build -m swt6621s -v 1.1.0 -k "$KVER"; then
-	echo "ERROR: dkms build swt6621s failed for $KVER" >&2
-	exit 1
+if find "/lib/modules/$KVER" -type f -name 'swt6621s_wifi.ko*' | grep -q .; then
+	echo "SWT6621S: in-tree driver modules already present for $KVER; skipping DKMS"
+else
+	[ -f "$SWT_SRC/dkms.conf" ] || { echo "ERROR: SWT6621S source missing ($SWT_SRC)" >&2; exit 1; }
+	echo "SWT6621S: building DKMS modules for kernel $KVER"
+	chmod 755 "$SWT_SRC/src/cc-wrapper.sh" 2>/dev/null || true
+	dkms add -m swt6621s -v 1.1.0 || true
+	if ! dkms build -m swt6621s -v 1.1.0 -k "$KVER"; then
+		echo "ERROR: dkms build swt6621s failed for $KVER" >&2
+		find /var/lib/dkms/swt6621s -name make.log -type f -print -exec cat {} \; || true
+		exit 1
+	fi
+	if ! dkms install -m swt6621s -v 1.1.0 -k "$KVER"; then
+		echo "ERROR: dkms install swt6621s failed for $KVER" >&2
+		exit 1
+	fi
+	depmod -a "$KVER" || true
 fi
-if ! dkms install -m swt6621s -v 1.1.0 -k "$KVER"; then
-	echo "ERROR: dkms install swt6621s failed for $KVER" >&2
-	exit 1
-fi
-depmod -a "$KVER" || true
 for m in skw_sdio_lite swt6621s_wifi skwbt; do
 	if ! find "/lib/modules/$KVER" -type f -name "${m}.ko*" | grep -q .; then
-		echo "ERROR: SWT6621S module $m missing after dkms install" >&2
+		echo "ERROR: SWT6621S module $m missing after driver installation" >&2
 		exit 1
 	fi
 done
